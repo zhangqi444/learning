@@ -5,7 +5,7 @@ import { badgeCounts as countBadges, nextBadge as pickNextBadge } from "@zhangqi
  * time they are earned (Store.s.badges) so a badge can never be taken away —
  * a dip in accuracy or a growing review pile must not un-earn something. */
 import { D, ORDER, setId, setsFor } from "./content"
-import { Store, ts } from "./store"
+import { Store, memo, ts } from "./store"
 import {
   activityDays, allWordEntries, effortPoints, masteryOf, mixedResults,
   mockBand, pacingFor, reviewQueue, streakInfo, wordStatus,
@@ -127,7 +127,7 @@ export const BADGE_GROUPS = ["Practice", "Accuracy", "Review", "Words", "Reading
 const BY_ID = Object.fromEntries(BADGES.map((b) => [b.id, b]))
 
 /** Live state of every badge: earned (with the date it was pinned) and progress toward the rest. */
-export function badgeState() {
+function badgeState_uncached() {
   const earned = Store.s.badges || {}
   return BADGES.map((b) => {
     let have = 0
@@ -144,7 +144,7 @@ export function syncBadges() {
   if (ids.length) Store.setMany("badges", add)
   return ids.map((id) => BY_ID[id])
 }
-export function recentBadges(days = 3) {
+function recentBadges_uncached(days = 3) {
   const cut = Date.now() - days * 86400000
   return badgeState().filter((b) => b.at && ts(b.at) >= cut).sort((a, b) => ts(b.at) - ts(a.at))
 }
@@ -242,3 +242,8 @@ export function cancelClaim(id) { Store.setSlice("rewards", "claim:" + id, (cur)
 /** What is closest to being earned — for the dashboard nudge. */
 export const nextBadge = () => pickNextBadge(badgeState())
 export const badgeCounts = () => countBadges(badgeState())
+
+/* Cached per change to her record (memo in lib/store.js says why). Defined after everything they
+ * call, and only ever called at run time, so the names are bound before anything reads them. */
+export const badgeState = memo(badgeState_uncached)
+export const recentBadges = memo(recentBadges_uncached)

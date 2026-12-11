@@ -127,7 +127,21 @@ async function setLs(pg, mutate, read, ms = 12000, arg) {
      opened, which on 22 September meant the split diagnostic disappeared with
      Part A still to sit the next day. Computed from the bundle against today, so
      it holds on every date rather than on most of them. */
-  const soon = await pg.evaluate(async () => {
+  /* On a pinned clock, the second day of the first mock's week, in a browser of its own. It read
+     the real calendar, and once every mock was over (11 December 2026) there was no window open and
+     no next one due, so it failed with nothing to say about the card. The date is the one the rule
+     is about, chosen rather than hoped for — the remedy CLAUDE.md names for checks that read today. */
+  const mockStart = (JSON.parse(fs.readFileSync(path.join(DIST, 'content/bundle.json'), 'utf8')).mocks || [])
+    .map((m) => m.start).filter(Boolean).sort()[0];
+  const mc = await b.newContext({ viewport: { width: 1280, height: 900 } });
+  const mDay = new Date(mockStart + 'T10:00:00'); mDay.setDate(mDay.getDate() + 1);
+  await mc.clock.install({ time: mDay });
+  await stubGoogle(mc);
+  const mp = await mc.newPage();
+  await mp.goto('http://localhost:8143/learning/', { waitUntil: 'networkidle' });
+  await signIn(mp);
+  await mp.waitForTimeout(800);
+  const soon = await mp.evaluate(async () => {
     const b = await (await fetch('content/bundle.json')).json();
     const d = new Date();
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -145,6 +159,7 @@ async function setLs(pg, mutate, read, ms = 12000, arg) {
   check('a mock whose week is open, and the next one due, are both on the dashboard',
     soon.filter((m) => m.open).every((m) => m.listed) && !!nextUp && nextUp.listed,
     soon.map((m) => `${m.name}:${m.over ? 'past' : m.open ? 'OPEN' : 'due'}:${m.listed ? 'listed' : 'MISSING'}`).join(' | '));
+  await mc.close();
   // Her first Glim is derived from her own record — the first word she ever put
   // into her own words — so it is hers, not ours, and cannot be faked.
   const firstCat = await pg.$eval('[data-testid=first-glim]', (e) => e.dataset.word).catch(() => null);
@@ -1448,7 +1463,10 @@ async function setLs(pg, mutate, read, ms = 12000, arg) {
   check('known sittings offered as one-tap picks', (await pg.$$('[data-testid^=pick-]')).length >= 2);
   await pg.click('[data-testid=pick-bush-isee]');
   check('pick fills the date + format', (await pg.$eval('[data-testid=test-date]', (i) => i.value)) === '2026-10-24');
-  await pg.fill('[data-testid=test-date]', '2026-12-05');
+  // Thirty days from today, not a fixed date: 5 December was written here and passed, and a test
+  // date in the past is rightly said to have happened, so there was no countdown to find.
+  const ahead = await pg.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 30); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  await pg.fill('[data-testid=test-date]', ahead);
   await pg.selectOption('#testFormat', { index: 3 });
   await pg.click('[data-testid=test-save]');
   await pg.waitForSelector('text=days to go');
@@ -3719,20 +3737,28 @@ async function setLs(pg, mutate, read, ms = 12000, arg) {
      to explain it — the second time this file has been caught that way. The week is looked
      up from the plan's own start dates now. If every week has started the check fails
      saying so, which is true and worth knowing: the plan has run out, not the page. */
-  const laterWk = await pg.evaluate(async () => {
-    const b = await (await fetch('./content/bundle.json')).json();
-    const today = new Date().toISOString().slice(0, 10);
-    return Object.keys(b.starts).sort().find((w) => b.starts[w] > today) || null;
-  });
-  check('the plan still has a week that has not started', !!laterWk,
-    laterWk || 'every week in the plan has begun — extend the plan, or this check needs a clock');
+  /* And it did run out: on 11 December 2026 every week had begun. So the clock is pinned now, in
+     a browser of its own, to the second day of the plan's first week, and the week looked at is
+     the one after it, which cannot have started. */
+  const starts = JSON.parse(fs.readFileSync(path.join(DIST, 'content/bundle.json'), 'utf8')).starts;
+  const planOrder = Object.keys(starts).sort((x, y) => starts[x].localeCompare(starts[y]));
+  const laterWk = planOrder[1] || null;
+  check('the plan has a week after its first', !!laterWk, planOrder.join(','));
   if (laterWk) {
-    await pg.evaluate((w) => { location.hash = '#/checklist/' + w; }, laterWk);
-    await pg.waitForSelector('[data-testid=week-recap]');
-    await pg.waitForTimeout(300);
-    const later = (await pg.textContent('[data-testid=week-recap]')).replace(/\s+/g, ' ');
+    const wc = await b.newContext({ viewport: { width: 1280, height: 900 } });
+    const wDay = new Date(starts[planOrder[0]] + 'T10:00:00'); wDay.setDate(wDay.getDate() + 1);
+    await wc.clock.install({ time: wDay });
+    await stubGoogle(wc);
+    const wp = await wc.newPage();
+    await wp.goto('http://localhost:8143/learning/', { waitUntil: 'networkidle' });
+    await signIn(wp);
+    await wp.evaluate((w) => { location.hash = '#/checklist/' + w; }, laterWk);
+    await wp.waitForSelector('[data-testid=week-recap]');
+    await wp.waitForTimeout(300);
+    const later = (await wp.textContent('[data-testid=week-recap]')).replace(/\s+/g, ' ');
     check('a week that has not started yet says nothing at all',
       /has not started yet/.test(later) && !/Accuracy/.test(later), `${laterWk}: ${later.slice(0, 80)}`);
+    await wc.close();
   }
 
   /* Sheila answers before she has finished reading. paceFlag's "fast and wrong"

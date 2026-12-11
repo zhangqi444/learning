@@ -12,14 +12,56 @@ const SCOPE = DRIVE_SCOPE + " openid email profile"
 export const DRIVE_ENABLED = typeof window !== "undefined" && !!window.__ENABLE_DRIVE__
 
 function lsLoad() { try { return JSON.parse(localStorage.getItem(KEY)) || {} } catch { return {} } }
-function lsSave(s) { try { localStorage.setItem(KEY, JSON.stringify(s)) } catch { /* private mode etc. */ } }
+function lsSave(s, draftOnly) { if (!draftOnly) rev++; try { localStorage.setItem(KEY, JSON.stringify(s)) } catch { /* private mode etc. */ } }
 
 /** Timestamp of an `at` value that may be an ISO string, a number, or missing. */
-export function ts(v) { if (typeof v === "number") return v; const n = Date.parse(v || ""); return isNaN(n) ? 0 : n }
+export function ts(v) {
+  if (typeof v === "number") return v
+  /* The same few thousand answer times are parsed over and over: the Score page reads readiness
+     once for every plan week of its trend line, and each pass walks her whole record. Parsing was
+     the largest single cost on that page, so a parsed time is kept; the cap only stops a session
+     left open for days from holding every string it ever saw. */
+  const k = v || ""
+  let n = TS.get(k)
+  if (n === undefined) { n = Date.parse(k); if (isNaN(n)) n = 0; if (TS.size > 50000) TS.clear(); TS.set(k, n) }
+  return n
+}
+const TS = new Map()
 
 const listeners = new Set()
 let version = 0
-function emit() { version++; listeners.forEach((f) => f()) }
+/* Every change to her record bumps `rev`: the ones that are announced (emit) and the few that are
+ * only saved (lsSave). A draft does not: it is this device's half-finished sitting, which nothing
+ * cached reads. `memo` keys on it, so a cached reading can never outlive the record it was
+ * read from. Kept apart from `version`, which is what React re-renders on. */
+let rev = 0
+function emit(draftOnly) { version++; if (!draftOnly) rev++; listeners.forEach((f) => f()) }
+
+/** A reading of her record, worked out once per change to it.
+ *
+ *  The site was lagging (the owner, 11 December 2026: "the website is a little bit lagging?"), and
+ *  a CPU profile said why. Every answer tapped in a set saves a draft, every save re-renders the
+ *  whole app, and every render had the sidebar walk every answer she has ever given, to count
+ *  active days for the streak and the badges, and had the Score page do it again for each plan
+ *  week of its trend line. With some sixteen hundred answered questions on record that was most
+ *  of a 250 ms tap and over two seconds of Score page, on a CPU slowed to a tablet's.
+ *
+ *  None of those numbers can change unless the record does, so each is kept until it does (`rev`,
+ *  above, or `Store.s` itself being replaced), and for no longer than a minute, because some read
+ *  the clock too: what is due now, which day is today. Arguments are part of the key. Callers
+ *  must treat what comes back as read-only: it is shared with the next caller. */
+export function memo(fn) {
+  let atRev = -1, atS = null, atMin = -1, cache = new Map()
+  return function (...args) {
+    const min = Math.floor(Date.now() / 60000)
+    if (atRev !== rev || atS !== Store.s || atMin !== min) { atRev = rev; atS = Store.s; atMin = min; cache = new Map() }
+    const k = args.length ? JSON.stringify(args) : ""
+    if (cache.has(k)) return cache.get(k)
+    const v = fn.apply(this, args)
+    cache.set(k, v)
+    return v
+  }
+}
 
 export const Store = {
   s: null,
@@ -155,7 +197,9 @@ export const Store = {
     if (!key) return
     if (!this.s.drafts) this.s.drafts = {}
     this.s.drafts[key] = { ...d, at: new Date().toISOString() }
-    lsSave(this.s); emit()
+    // A draft is saved on every answer tapped, and no cached reading looks at drafts, so this
+    // re-renders without throwing the cache away (memo, above).
+    lsSave(this.s, true); emit(true)
   },
   draft(key) { return (key && this.s.drafts && this.s.drafts[key]) || null },
   /** How many answers are waiting in an unfinished run, for the pages that offer
@@ -164,7 +208,7 @@ export const Store = {
   dropDraft(key) {
     if (!key || !this.s.drafts || !(key in this.s.drafts)) return
     delete this.s.drafts[key]
-    lsSave(this.s); emit()
+    lsSave(this.s, true); emit(true)
   },
   clearWrong(fn) {          // fn(setId, result) -> new wrong[]
     for (const k of Object.keys(this.s.results)) {

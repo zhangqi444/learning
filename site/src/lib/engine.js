@@ -3,7 +3,7 @@
  * the readiness score. Pure functions over Store.s + the bundle, except the
  * few writers at the top. Nothing here ever deletes a result. */
 import { D, ORDER, SUBJ, LTR, keyOf, setId, setsFor, currentWeek, isZh, exItems } from "./content"
-import { Store, ts } from "./store"
+import { Store, memo, ts } from "./store"
 import { aopsFor, learnName } from "./aops"
 import { W, atLeast } from "./world"
 import { vocabWord } from "./wordindex"
@@ -420,7 +420,7 @@ export function rescueWordSides() {
 
 /* ---------- review queue ---------- */
 /** Everything with a date on it. due: needs a go now · scheduled: later · checkin: cleared, but time to make sure it stuck. */
-export function reviewQueue(sub, cat = "isee") {
+function reviewQueue_uncached(sub, cat = "isee") {
   const now = Date.now(), out = { due: [], scheduled: [], checkin: [] }
   const items = Store.s.items || {}
   for (const id of Object.keys(items)) {
@@ -758,7 +758,7 @@ export function skillCat(sub, sk) {
   try { level = (skillLevel(sub, sk) || {}).level || level } catch { /* an unknown skill is drawn at the floor */ }
   return { word: sub + ":" + sk, sk, stage: atLeast(W.glow[level], "Steady") }
 }
-export function skillLevel(sub, sk, asOf) {
+function skillLevel_uncached(sub, sk, asOf) {
   const info = skillTable(sub)[sk]
   if (!info) return null
   let attempted = 0, cur = 0, overdue = 0, promoted = 0, since = null
@@ -789,7 +789,7 @@ export function skillLevel(sub, sk, asOf) {
   else if (attempted) level = acc < 0.7 ? "Needs work" : acc < 0.85 ? "Familiar" : overdue ? "Familiar" : promoted >= PROMOTE_AT ? "Mastered" : "Proficient"
   return { sk, level, acc, attempted, total: info.ids.length, overdue, promoted, since, weeks: [...info.weeks].sort(), score: LEVEL_SCORE[level] }
 }
-export function skillsFor(sub, asOf) {
+function skillsFor_uncached(sub, asOf) {
   return Object.keys(skillTable(sub)).map((sk) => skillLevel(sub, sk, asOf)).sort((a, b) => (a.acc == null) - (b.acc == null) || (a.acc || 0) - (b.acc || 0) || b.total - a.total)
 }
 /** How much of the bank she has met, per subject: skills with any answer on them,
@@ -819,7 +819,7 @@ export function coverageOf(sub, asOf) {
   return { sub, skills, skillsMet, questions, questionsMet }
 }
 /** Mastery score of a subject: item-weighted level score over practiced skills. */
-export function masteryOf(sub, asOf) {
+function masteryOf_uncached(sub, asOf) {
   let w = 0, s = 0, mastered = 0, proficient = 0, practiced = 0
   for (const L of skillsFor(sub, asOf)) {
     if (!L.attempted) continue
@@ -925,7 +925,7 @@ export function mixedResults() {
 
 /* ---------- pacing ---------- */
 /** Timed answers for a subject: median seconds, share inside the budget, slow-but-right and fast-but-wrong counts. */
-export function pacingFor(sub, asOf) {
+function pacingFor_uncached(sub, asOf) {
   const items = Store.s.items || {}, times = []
   let slowRight = 0, fastWrong = 0, within = 0
   const budget = BUDGET[sub]
@@ -1468,10 +1468,10 @@ function eachTimestamp(fn) {
   }
   for (const f of Object.keys(s.mocks || {})) { const st = s.mocks[f]; for (const sec of Object.keys(st.sections || {})) { const r = st.sections[sec]; if (r && r.submittedAt) fn(r.submittedAt, "mock", r) } if (st.essay && st.essay.submittedAt) fn(st.essay.submittedAt, "mock-essay", st.essay) }
 }
-export function activityDays() { const days = new Set(); eachTimestamp((at) => { const t = ts(at); if (t) days.add(dayKey(t)) }); return days }
+function activityDays_uncached() { const days = new Set(); eachTimestamp((at) => { const t = ts(at); if (t) days.add(dayKey(t)) }); return days }
 function weekOf(key) { const d = new Date(key + "T00:00:00"); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return dayKey(d.getTime()) }
 /** "Did anything today" streak; up to two missed days a week are frozen instead of breaking it. */
-export function streakInfo() {
+function streakInfo_uncached() {
   const days = activityDays()
   const today = todayKey(), activeToday = days.has(today)
   let cursor = new Date(); cursor.setHours(0, 0, 0, 0)
@@ -1681,7 +1681,7 @@ function recentAccuracy(sub, asOf) {
   return { pct: pct == null ? null : Math.round(pct * 100), n: rn + on }
 }
 /** Per-subject score (0–100) with its parts. */
-export function subjectScore(sub, asOf) {
+function subjectScore_uncached(sub, asOf) {
   const acc = recentAccuracy(sub, asOf), mas = masteryOf(sub, asOf), pace = pacingFor(sub, asOf)
   const q = reviewQueue(sub)
   const pile = q.due.length + q.scheduled.length
@@ -1700,7 +1700,7 @@ function combine(parts) {
 }
 export const READINESS_LABEL = (score) => score == null ? "Not started" : score >= 85 ? "Test-ready" : score >= 70 ? "On track" : score >= 50 ? "Building" : "Early days"
 /** Overall readiness 0–100 with a transparent breakdown. asOf (ms) recomputes it as it stood on that day. */
-export function readiness(asOf) {
+function readiness_uncached(asOf) {
   const subs = {}
   for (const s of ORDER) subs[s] = subjectScore(s, asOf)
   // accuracy across subjects, weighted by questions answered
@@ -1744,7 +1744,7 @@ export function readiness(asOf) {
   return { score, label: READINESS_LABEL(score), parts, subjects: subs, band, streak: asOf ? null : streakInfo(), advice: advice ? ADVICE[advice.id] : null }
 }
 /** Readiness at the end of each plan week reached so far, for the trend line. */
-export function readinessHistory() {
+function readinessHistory_uncached() {
   const out = [], now = Date.now()
   for (const w of D.weeks) {
     const start = ts(D.starts[w.w] + "T00:00:00")
@@ -1754,3 +1754,16 @@ export function readinessHistory() {
   }
   return out
 }
+
+/* Cached per change to her record (memo in lib/store.js says why). Defined after everything they
+ * call, and only ever called at run time, so the names are bound before anything reads them. */
+export const activityDays = memo(activityDays_uncached)
+export const streakInfo = memo(streakInfo_uncached)
+export const reviewQueue = memo(reviewQueue_uncached)
+export const pacingFor = memo(pacingFor_uncached)
+export const skillLevel = memo(skillLevel_uncached)
+export const skillsFor = memo(skillsFor_uncached)
+export const masteryOf = memo(masteryOf_uncached)
+export const subjectScore = memo(subjectScore_uncached)
+export const readiness = memo(readiness_uncached)
+export const readinessHistory = memo(readinessHistory_uncached)
