@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ChevronDown, RotateCcw, X } from "lucide-react"
+import { ChevronDown, RotateCcw, Shuffle, X } from "lucide-react"
 
 import { ORDER, SUBJ, fmtDate } from "@/lib/content"
 import { go, href, queryString, routeQuery, setRouteQuery } from "@/lib/router"
@@ -93,6 +93,9 @@ export function QuestionBrowser({ defaults, testid = "qlist" }) {
   const skills = [...new Set(rows.filter((r) => !f.sub || r.sub === f.sub).map((r) => r.sk))].sort((a, b) => a.localeCompare(b))
   const placeOpts = placeOptions(rows.filter((r) => !f.sub || r.sub === f.sub))
   const toRedo = applyFilters(rows, { ...f, status: "redo" }).length
+  // What the two buttons below work through: the questions on the list she has answered.
+  const answered = shown.filter((r) => r.res.done > 0).length
+  const runQuery = (mode) => queryString({ sub: f.sub, status: f.status, sk: f.sk, wk: f.wk, mode, from })
   const changed = FILTER_KEYS.some((k) => f[k] !== base[k])
   const from = (location.hash || "#/").slice(1)
 
@@ -120,15 +123,20 @@ export function QuestionBrowser({ defaults, testid = "qlist" }) {
         <span className="text-muted-foreground text-sm tabular-nums" data-testid={testid + "-count"}>{shown.length} question{shown.length === 1 ? "" : "s"}</span>
         {f.sk && (f.sub || shown[0]) ? <a href={href(skillPath(f.sub || shown[0].sub, f.sk))} className="hover:text-primary text-sm underline decoration-dotted underline-offset-4" data-testid={testid + "-skill-page"}>{f.sk}: its page</a> : null}
         {changed ? <Button size="sm" variant="ghost" className="h-7" onClick={() => update({ ...base })} data-testid={testid + "-clear"}><X /> Clear filters</Button> : null}
-        {/* Redo first, then the similar ones (the owner, 4 November 2026). The run is the questions
-            still waiting to redo under the filters above, one sitting at a time; every miss in it
-            has "Try another … question" on the score card after, and the review asks the rest. */}
-        {toRedo ? (
-          // ml-auto, not a spacer before it: when the row wraps on a phone, a spacer stays on the
-          // first line and the button lands on the left of the second; a margin follows the button.
-          <Button size="sm" className="ml-auto" onClick={() => go("/redo" + queryString({ sub: f.sub, sk: f.sk, wk: f.wk, sort: f.sort, from }))} data-testid={testid + "-redo"} data-n={Math.min(toRedo, REDO_SITTING)}>
-            <RotateCcw /> Redo {Math.min(toRedo, REDO_SITTING)}{toRedo > REDO_SITTING ? ` of ${toRedo}` : ""} wrong
-          </Button>
+        {/* Redo first, then the similar ones (the owner, 4 November 2026), on whatever the list is
+            showing (12 December: "how can we review them now? not just view them"). Each is one
+            sitting; pressing again moves on (lib/questions.js, redoItems and similarItems).
+            ml-auto on the pair, not a spacer before it: when the row wraps on a phone, a spacer
+            stays on the first line and the buttons land on the left of the second. */}
+        {answered ? (
+          <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => go("/redo" + runQuery("similar"))} data-testid={testid + "-similar"}>
+              <Shuffle /> Similar ones
+            </Button>
+            <Button size="sm" onClick={() => go("/redo" + runQuery())} data-testid={testid + "-redo"} data-n={Math.min(answered, REDO_SITTING)}>
+              <RotateCcw /> Redo {Math.min(answered, REDO_SITTING)}{answered > REDO_SITTING ? ` of ${answered}` : ""}
+            </Button>
+          </span>
         ) : null}
       </div>
       {shown.length ? (

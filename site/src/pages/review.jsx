@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CalendarClock, Play, RotateCcw, ShieldCheck, Sparkles } from "lucide-react"
+import { CalendarClock, Play, RotateCcw, ShieldCheck, Shuffle, Sparkles } from "lucide-react"
 
 import { ORDER, SUBJ, fmtDate } from "@/lib/content"
 import { W } from "@/lib/world"
@@ -7,9 +7,9 @@ import { CAUSES, CAUSE_TONE, CHECKIN_DAYS, INTERVALS, causeBreakdown, missProfil
 import { Glim } from "@/components/glim"
 import { WORD_GLOW } from "@/lib/glim"
 import { sfx } from "@/lib/sfx"
-import { go } from "@/lib/router"
+import { go, href, queryString } from "@/lib/router"
 import { useStore } from "@/lib/store"
-import { redoOf, redoneToday } from "@/lib/questions"
+import { questionRows, redoOf, redoneToday, withResults } from "@/lib/questions"
 import { Badge } from "@zhangqi444/ui/ui/badge"
 import { Button } from "@zhangqi444/ui/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@zhangqi444/ui/ui/card"
@@ -31,6 +31,36 @@ export function CauseBar({ profile, className }) {
         {profile.untagged ? <span><span className={`mr-1 inline-block size-2 rounded-full align-middle ${tone.untagged}`} />untagged · {profile.untagged}</span> : null}
       </div>
     </div>
+  )
+}
+
+/** Her missed questions, to work on now, whatever the pile says. The owner, 12 December 2026: "now
+ *  there is no pending review, but I still have 2_missed 141 and overall missed 514. how can we
+ *  review them now? not just view them". The pile only ever offered what was due, so on a day
+ *  nothing was due the page said everyone was home and had no way to the five hundred questions
+ *  behind that. This starts from the ones missed twice or more, which are the ones not sticking;
+ *  the list it links to narrows any other way. Counted by the question list's own rules. */
+function MissedPractice() {
+  const rows = withResults(questionRows()).filter((r) => r.res.wrong > 0)
+  const twice = rows.filter((r) => r.res.wrong >= 2).length
+  if (!rows.length) return null
+  const status = twice ? "twice" : "missed", n = twice || rows.length
+  const run = (mode) => go("/redo" + queryString({ status, mode, from: "/review" }))
+  return (
+    <Card className="gap-3 py-5" data-testid="missed-practice" data-missed={rows.length} data-twice={twice}>
+      <CardHeader className="px-5">
+        <CardTitle className="text-base">The ones you missed</CardTitle>
+        <CardDescription>
+          {rows.length} questions missed so far{twice ? `, ${twice} of them more than once` : ""}. Work on them any day, not only when they come back:{" "}
+          {twice ? "starting with the ones missed more than once." : "all of them."}{" "}
+          <a href={href("/questions" + queryString({ status }))} className="hover:text-primary underline decoration-dotted underline-offset-4" data-testid="missed-practice-list">See them</a>
+        </CardDescription>
+      </CardHeader>
+      <CardFooter className="flex-wrap gap-2 px-5">
+        <Button size="sm" onClick={() => run()} data-testid="missed-practice-redo"><RotateCcw /> Redo {Math.min(n, 24)}{n > 24 ? ` of ${n}` : ""}</Button>
+        <Button size="sm" variant="outline" onClick={() => run("similar")} data-testid="missed-practice-similar"><Shuffle /> Similar ones</Button>
+      </CardFooter>
+    </Card>
   )
 }
 
@@ -60,6 +90,8 @@ export function Review() {
           <CardContent className="px-5"><CauseBar profile={profile} /></CardContent>
         </Card>
       ) : null}
+
+      <MissedPractice />
 
       {!anyPile ? (
         <Card className="items-center py-12 text-center" data-testid="review-empty">

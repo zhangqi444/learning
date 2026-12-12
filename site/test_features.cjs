@@ -4517,6 +4517,12 @@ async function setLs(pg, mutate, read, ms = 12000, arg) {
     check('so going back to the page finds them as they were', kept.sub === 'ma' && kept.status === 'missed' && kept.sk === sk && kept.wk === 'W6', JSON.stringify(kept));
 
     const toRedo = +kept.toRedo;
+    // Redo works on what the list shows (12 December 2026), so Missed offers both questions,
+    // and narrowing to To redo is how to ask only the one still waiting.
+    check('Redo on the missed list offers every question on it she has answered', +(await pg.$eval('[data-testid=qlist-redo]', (e) => e.dataset.n)) === 2,
+      await pg.$eval('[data-testid=qlist-redo]', (e) => e.textContent));
+    await pg.click('[data-testid=qlist-show-redo]');
+    await pg.waitForFunction(() => (document.querySelector('[data-testid=qlist]') || {}).dataset?.status === 'redo');
     const before = await pg.evaluate((id) => { const r = JSON.parse(localStorage.getItem('isee.v1')).items[id]; return { due: r.due, step: r.step, cleared: r.cleared, misses: r.misses }; }, miss.id);
     await pg.click('[data-testid=qlist-redo]');
     await pg.waitForSelector('[data-testid=question]');
@@ -4543,6 +4549,33 @@ async function setLs(pg, mutate, read, ms = 12000, arg) {
     const row = await pg.$eval(`[data-testid=qlist-row][data-qid="${miss.id}"]`, (e) => ({ redo: e.dataset.toRedo, done: e.dataset.done, note: (e.querySelector('[data-testid=qlist-redone]') || {}).dataset }));
     check('once redone right it is off "to redo", and the row says when and how', row.redo === '0' && row.note && row.note.ok === '1', JSON.stringify(row));
     check('and a redo is not counted as an answer on the question: it proves nothing she has seen answered', row.done === '1', JSON.stringify(row));
+
+    /* Similar ones: other questions on the listed questions' skills, never a listed one, asked as
+       Try another asks them, so an answer counts for the skill and touches no miss in the pile. */
+    await pg.click('[data-testid=qlist-similar]');
+    await pg.waitForSelector('[data-testid=question]');
+    const sim = await pg.$eval('[data-testid=question]', (e) => ({ qid: e.dataset.qid, standsFor: e.dataset.standsFor || null }));
+    const simIt = bun.subjects.ma.find((x) => x.id === sim.qid);
+    check('Similar ones asks another question on the same skill, not one on the list', !!simIt && simIt.sk === sk && sim.qid !== miss.id && sim.qid !== fixed.id && !sim.standsFor,
+      JSON.stringify({ ...sim, sk: simIt && simIt.sk }));
+    const simC = await pg.textContent('[data-testid=counter]');
+    await pg.click(`[data-testid=choice] >> nth=${keyIdx(simIt)}`);
+    await pg.click('[data-testid=next]');
+    await pg.waitForFunction((b) => { const x = document.querySelector('[data-testid=counter]'); return !x || x.textContent !== b || !!document.querySelector('[data-testid=score]'); }, simC, { timeout: 10000 });
+    await pg.goto('http://localhost:8143/learning/#/review', { waitUntil: 'networkidle' });
+    const simLast = await pg.evaluate((id) => { const r = (JSON.parse(localStorage.getItem('isee.v1')).items || {})[id] || {}; const h = r.hist || []; return h[h.length - 1] || null; }, sim.qid);
+    check('and the answer is written as Try another writes it, evidence about the skill', !!simLast && simLast.ctx === 'again' && simLast.ok === true && !simLast.via, JSON.stringify(simLast));
+
+    /* The Review page, with or without anything due, offers the missed questions to work on now. */
+    await pg.waitForSelector('[data-testid=missed-practice]');
+    const mp = await pg.$eval('[data-testid=missed-practice]', (e) => ({ missed: +e.dataset.missed, twice: +e.dataset.twice }));
+    check('the Review page offers her missed questions whatever is due', mp.missed > 0, JSON.stringify(mp));
+    await pg.click('[data-testid=missed-practice-redo]');
+    await pg.waitForSelector('[data-testid=question]');
+    const mq = await pg.evaluate(() => ({ hash: location.hash, qid: document.querySelector('[data-testid=question]').dataset.qid }));
+    const mqRes = await pg.evaluate((id) => { const r = (JSON.parse(localStorage.getItem('isee.v1')).items || {})[id] || {}; return (r.hist || []).filter((h) => !h.via && h.ctx !== 'redo' && h.ctx !== 'corr' && h.ctx !== 'slip' && h.ok === false).length; }, mq.qid);
+    check('and Redo there starts on a question she has missed', mqRes >= (mp.twice ? 2 : 1) && /status=(twice|missed)/.test(mq.hash), JSON.stringify({ ...mq, wrong: mqRes }));
+    await pg.goto('http://localhost:8143/learning/#/review', { waitUntil: 'networkidle' });
 
     await pg.goto('http://localhost:8143/learning/#/questions', { waitUntil: 'networkidle' });
     await pg.waitForSelector('[data-testid=qlist]');

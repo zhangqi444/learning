@@ -22,7 +22,7 @@
  * decide is whether the question still needs one: a question waits "to redo" until she answers it
  * — that question, not a stand-in for it — right after her latest wrong answer to it. */
 import { D, ORDER, SUBJ, setsFor } from "@/lib/content"
-import { LEARN_CTX, bankSkill, dayKey, findItem, rec, reviewItems, skillOf } from "@/lib/engine"
+import { LEARN_CTX, REVIEW_PER_MISS, bankSkill, dayKey, findItem, rec, reviewItems, reviewStandIns, skillOf, skillTable } from "@/lib/engine"
 import { questionResult } from "@/lib/tally"
 import { ts } from "@/lib/store"
 
@@ -140,13 +140,68 @@ export function placeOptions(rows) {
   return [...weeks, ...mocks]
 }
 
-/** One sitting's worth of redo: the questions waiting to redo among the filtered rows, in the
- *  list's order. A sitting, because a redo run has the same reason to stop that a review has. */
+/* Working through a list, not only reading it. The owner, 12 December 2026, with the review pile
+ * empty: "now there is no pending review, but I still have 2_missed 141 and overall missed 514. how
+ * can we review them now? not just view them". Redo had only ever taken the questions still "to
+ * redo", so a question missed three times and since answered right once could not be asked again
+ * from anywhere. Both runs below take whatever the list is showing, under every filter on it, and
+ * only questions she has answered: a question she has never seen is practice, not review.
+ *
+ * A sitting is still a sitting, and pressing again has to move on rather than serve the same
+ * twenty-four: a redo takes the questions she has redone least recently first, never-redone before
+ * any, and the similar run takes skills in the order she last touched them. */
 export const REDO_SITTING = 24
-export function redoItems(f, cap = REDO_SITTING) {
+function candidates(f) {
   const subs = f.sub ? [f.sub] : ORDER
-  const rows = applyFilters(withResults(questionRows(subs)), { ...f, status: "redo" })
-  return sortRows(rows, f.sort).slice(0, cap).map((r) => r.it)
+  return applyFilters(withResults(questionRows(subs)), { ...f, status: f.status || "redo" }).filter((r) => r.res.done > 0)
+}
+/** The listed questions themselves, least recently redone first; then the most missed. */
+export function redoItems(f, cap = REDO_SITTING) {
+  const lastRedo = (r) => (r.redo.last ? ts(r.redo.last.at) : 0)
+  return candidates(f)
+    .sort((a, b) => lastRedo(a) - lastRedo(b) || b.res.wrong - a.res.wrong || a.order - b.order)
+    .slice(0, cap).map((r) => r.it)
+}
+/** Different questions on the listed questions' skills: REVIEW_PER_MISS for each, one listed
+ *  question per skill in turn, the skill she touched longest ago first. Never a listed question
+ *  (those are what Redo is for), never one waiting in the review pile (reviewStandIns), and asked as
+ *  `again` — Try another's context, evidence about the skill, scheduled like any answer — without
+ *  `standsFor`, so a stand-in here cannot clear or reopen a miss the review is keeping. */
+export function similarItems(f, cap = REDO_SITTING) {
+  const rows = candidates(f)
+  const listed = rows.map((r) => r.id)
+  const touched = new Map()
+  const skillAt = (r) => {
+    const k = r.sub + "\u0000" + r.sk
+    if (!touched.has(k)) {
+      let t = 0
+      for (const id of ((skillTable(r.sub)[r.sk] || {}).ids || [])) { const h = (rec(id) || {}).hist || []; if (h.length) t = Math.max(t, ts(h[h.length - 1].at)) }
+      touched.set(k, t)
+    }
+    return touched.get(k)
+  }
+  const bySkill = new Map()
+  for (const r of [...rows].sort((a, b) => b.res.wrong - a.res.wrong || a.order - b.order)) {
+    const k = r.sub + "\u0000" + r.sk
+    if (!bySkill.has(k)) bySkill.set(k, [])
+    bySkill.get(k).push(r)
+  }
+  const queues = [...bySkill.values()].sort((a, b) => skillAt(a[0]) - skillAt(b[0]))
+  const out = [], used = []
+  for (let round = 0; out.length < cap && queues.some((q) => q.length > round); round++) {
+    for (const q of queues) {
+      if (out.length >= cap) break
+      const r = q[round]
+      if (!r) continue
+      for (const it of reviewStandIns(r.id, REVIEW_PER_MISS, [...listed, ...used])) {
+        if (out.length >= cap) break
+        used.push(it.id)
+        const { standsFor, ...plain } = it
+        out.push(plain)
+      }
+    }
+  }
+  return out
 }
 
 /** The questions behind the misses the next review sitting lets in, as themselves: the redo the

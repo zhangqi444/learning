@@ -451,7 +451,13 @@ set, a mock; never a stand-in's answer (`via`), which was given to a different q
 (`redoState` in `lib/questions.js`). It comes from two places: Redo them first on the Review page,
 which asks the misses the next sitting is about to let in as themselves (`doorRedo`, read off
 `reviewItems` so it covers exactly that sitting's misses), and Redo on any question list, which
-asks the ones still to redo under its filters, `REDO_SITTING = 24` at a time. Making a wrong redo
+asks whatever the list shows that she has answered, `REDO_SITTING = 24` at a time, least recently
+redone first so pressing again moves on. Beside it, Similar ones asks other questions on the listed
+questions' skills, two each, the skill she touched longest ago first, as `again` and without
+`standsFor`, so it is evidence like Try another and never clears or reopens a miss the review
+holds. The Review page carries both for the questions missed twice or more, whatever is due — the
+owner, 12 December 2026, on a day nothing was: "I still have 2_missed 141 and overall missed 514.
+how can we review them now? not just view them". Making a wrong redo
 put a cleared miss back in the pile, or a right one count, would change the review's drain, which
 the owner tuned on 27 October; neither is done, and either is the owner's call.
 

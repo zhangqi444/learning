@@ -4,7 +4,7 @@ import { ArrowLeft } from "lucide-react"
 import { ORDER, SUBJ } from "@/lib/content"
 import { go, routeQuery } from "@/lib/router"
 import { useStore } from "@/lib/store"
-import { doorRedo, redoItems } from "@/lib/questions"
+import { doorRedo, redoItems, similarItems } from "@/lib/questions"
 import { Button } from "@zhangqi444/ui/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@zhangqi444/ui/ui/card"
 import { QuestionBrowser } from "@/components/question-browser"
@@ -41,22 +41,24 @@ export function QuestionsPage() {
   )
 }
 
-/** A redo: the questions she got wrong, asked again as themselves. From a question list
- *  (`?sub&sk&wk&sort`, the list's own filters) or from the Review page (`?door=<sub>`, the misses
- *  the next review sitting lets in). Read once on mount, like a review, so finishing — which
- *  takes the right ones off "to redo" — keeps the score screen up. */
+/** A redo: the questions on a list, asked again as themselves (`?sub&status&sk&wk`, the list's own
+ *  filters), or with `mode=similar` other questions on their skills; or, from the Review page,
+ *  the misses the next review sitting lets in (`?door=<sub>`). Read once on mount, like a review,
+ *  so finishing, which moves what "to redo" and the skills say, keeps the score screen up. */
 export function RedoRun() {
   const q = React.useMemo(() => routeQuery(), [])
   const door = q.door && SUBJ[q.door] ? q.door : null
-  const items = React.useMemo(() => (door ? doorRedo(door) : redoItems(q)), [])
+  // `mode=similar`: different questions on the listed ones' skills, asked as Try another asks them.
+  const similar = !door && q.mode === "similar"
+  const items = React.useMemo(() => (door ? doorRedo(door) : similar ? similarItems(q) : redoItems(q)), [])
   const back = door ? "/review" : q.from || "/questions"
   if (!items.length) {
     return (
       <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
         <Card className="items-center py-10 text-center" data-testid="redo-empty">
           <CardHeader className="w-full">
-            <CardTitle>Nothing to redo</CardTitle>
-            <CardDescription>Every wrong one here has been redone right since it was missed.</CardDescription>
+            <CardTitle>{similar ? "Nothing like these to ask" : "Nothing to redo"}</CardTitle>
+            <CardDescription>{similar ? "Every other question on these skills is waiting in the review, or there is none." : "Nothing on this list has been answered yet."}</CardDescription>
           </CardHeader>
           <CardContent><Button onClick={() => go(back)}><ArrowLeft /> Back</Button></CardContent>
         </Card>
@@ -66,8 +68,8 @@ export function RedoRun() {
   const sub = door || (q.sub && ORDER.includes(q.sub) ? q.sub : undefined)
   const what = [sub ? SUBJ[sub].name : null, q.sk || null, q.wk || null].filter(Boolean).join(" · ")
   return (
-    <Runner items={items} custom ctx="redo" sub={sub} resume={`redo:${door ? "door:" + door : [q.sub || "", q.sk || "", q.wk || ""].join(":")}`}
-      title={door ? `${SUBJ[door].name} · Redo before the review` : `Redo${what ? " · " + what : ""}`}
+    <Runner items={items} custom ctx={similar ? "again" : "redo"} sub={sub} resume={`${similar ? "similar" : "redo"}:${door ? "door:" + door : [q.sub || "", q.status || "", q.sk || "", q.wk || ""].join(":")}`}
+      title={door ? `${SUBJ[door].name} · Redo before the review` : `${similar ? "Like the ones missed" : "Redo"}${what ? " · " + what : ""}`}
       exitPath={back} exitLabel={door ? "Back to review" : "Back to the list"} />
   )
 }
